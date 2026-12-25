@@ -19,3 +19,7 @@ Sivun pitää olla auki ja näytön päällä. V50-tilaa ei ole vielä testattu 
 
 ## Kehitys
 Lähdekoodi on kansiossa `src/`. Julkaistavat tiedostot kootaan komennolla `npm ci && sh build.sh`.
+
+## Android-appi (kansio `android/`)
+V50:n tangentti ohjaa lähetystä mikin tason perusteella (auki yli 42 dB, kiinni alle 33 dB), vain kun kuuloke on kytketty.
+Appi pitää olla näkyvissä; taustakäyttöä ei vielä ole. Kääntäminen: `cd android && gradle assembleDebug`.
