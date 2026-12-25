@@ -22,4 +22,4 @@ Lähdekoodi on kansiossa `src/`. Julkaistavat tiedostot kootaan komennolla `npm 
 
 ## Android-appi (kansio `android/`)
 V50:n tangentti ohjaa lähetystä mikin tason perusteella (auki yli 42 dB, kiinni alle 33 dB), vain kun kuuloke on kytketty.
-Appi pitää olla näkyvissä; taustakäyttöä ei vielä ole. Kääntäminen: `cd android && gradle assembleDebug`.
+Toimii myös näyttö lukittuna taustapalvelun avulla; poistu kanavalta Poistu-napilla. Kääntäminen: `cd android && gradle assembleDebug`.

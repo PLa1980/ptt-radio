@@ -13,7 +13,6 @@ import android.os.SystemClock
 import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.WindowManager
 import android.widget.*
 import io.livekit.android.AudioOptions
 import io.livekit.android.AudioType
@@ -91,12 +90,13 @@ class MainActivity : Activity() {
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         audio = getSystemService(AUDIO_SERVICE) as AudioManager
         buildUi()
         showLastCrash()
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+        val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (android.os.Build.VERSION.SDK_INT >= 33) wanted += Manifest.permission.POST_NOTIFICATIONS
+        val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
     }
 
     // Kaatumisen syy talteen, jotta sen voi lukea seuraavalla käynnistyksellä.
@@ -251,6 +251,7 @@ class MainActivity : Activity() {
         r.e2eeOptions = E2EEOptions(keyProvider = keys)
         room = r
         tone = ToneGenerator(AudioManager.STREAM_MUSIC, 60)
+        startForegroundService(android.content.Intent(this, RadioService::class.java))
         roomJob = scope.launch {
             launch {
                 r.events.collect { event ->
@@ -280,7 +281,7 @@ class MainActivity : Activity() {
                 add(if (gateRuns) "Äänen portti toimii" else "VAROITUS: äänen portti ei käynnisty")
                 track.addSink(sink)
                 lastData = SystemClock.elapsedRealtime()
-                add("Liitytty, versio 0.4")
+                add("Liitytty, versio 0.5")
                 launch { watch() }
                 form.visibility = LinearLayout.GONE
                 radio.visibility = LinearLayout.VISIBLE
@@ -407,6 +408,7 @@ class MainActivity : Activity() {
     private fun leave() {
         val r = room ?: return
         room = null
+        stopService(android.content.Intent(this, RadioService::class.java))
         micTrack?.removeSink(sink)
         micTrack = null
         talking = false
@@ -420,12 +422,6 @@ class MainActivity : Activity() {
         form.visibility = LinearLayout.VISIBLE
         radio.visibility = LinearLayout.GONE
         connect.isEnabled = true
-    }
-
-    override fun onStop() {
-        super.onStop()
-        // Taustakäyttöä ei vielä ole: poistutaan, ettei mikki jää auki huomaamatta.
-        leave()
     }
 
     override fun onDestroy() {
