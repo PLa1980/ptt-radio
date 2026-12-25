@@ -50,6 +50,14 @@ class MainActivity : Activity() {
     private lateinit var audio: AudioManager
     private var tone: ToneGenerator? = null
 
+    private val log = StringBuilder()
+    private lateinit var logView: TextView
+    private var lastData = 0L
+    private var lastDb = 0
+    private var lo = 0
+    private var hi = 0
+    private var lastBlocked = ""
+
     private var talking = false
     private var byButton = false
     private var locked = false      // 60 s aikaraja: odota hiljaisuutta ennen uutta lähetystä
@@ -87,6 +95,24 @@ class MainActivity : Activity() {
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
             runCatching { file.writeText(e.stackTraceToString()) }
             previous?.uncaughtException(thread, e)
+        }
+    }
+
+    private fun add(line: String) {
+        val t = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+        log.insert(0, "$t  $line\n")
+        if (log.length > 20000) log.setLength(20000)
+        logView.text = log
+    }
+
+    // Kerran sekunnissa: huomataan, jos mikin data lakkaa tulemasta.
+    private suspend fun watch() {
+        var ticks = 0
+        while (true) {
+            delay(1000)
+            val age = SystemClock.elapsedRealtime() - lastData
+            if (age > 1000) add("EI MIKKIDATAA ${age / 1000} s")
+            else if (++ticks % 3 == 0) add("mikki $lastDb dB, lähetys=$talking, toinen=${busy()?.identity?.value ?: "-"}")
         }
     }
 
@@ -151,12 +177,22 @@ class MainActivity : Activity() {
             }
         }
         val leaveButton = Button(this).apply { text = "Poistu"; setOnClickListener { leave() } }
+        logView = TextView(this).apply { textSize = 11f; typeface = android.graphics.Typeface.MONOSPACE }
+        val copy = Button(this).apply {
+            text = "Kopioi loki"
+            setOnClickListener {
+                (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("PTT-loki", log.toString()))
+            }
+        }
         radio = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = LinearLayout.GONE
             addView(status)
             addView(info)
             addView(ptt, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(copy)
+            addView(ScrollView(this@MainActivity).apply { addView(logView) }, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(leaveButton)
         }
         message = TextView(this).apply { setTextColor(Color.rgb(255, 138, 128)); gravity = Gravity.CENTER }
@@ -219,6 +255,9 @@ class MainActivity : Activity() {
                     ?: error("mikrofonia ei voitu avata")
                 micTrack = track
                 track.addSink(sink)
+                lastData = SystemClock.elapsedRealtime()
+                add("Liitytty, versio 0.3")
+                launch { watch() }
                 form.visibility = LinearLayout.GONE
                 radio.visibility = LinearLayout.VISIBLE
                 show()
@@ -258,6 +297,17 @@ class MainActivity : Activity() {
         if (room == null || micTrack == null) return
         val now = SystemClock.elapsedRealtime()
         val headset = headsetConnected()
+        lastData = now
+        lastDb = db
+        if (talking) { lo = minOf(lo, db); hi = maxOf(hi, db) }
+        val blocked = when {
+            db < OPEN_DB || talking -> ""
+            !headset -> "ei kuuloketta"
+            locked -> "aikarajan lukko"
+            busy() != null -> "toinen puhuu: ${busy()?.identity?.value}"
+            else -> ""
+        }
+        if (blocked != lastBlocked) { lastBlocked = blocked; if (blocked != "") add("ESTETTY ($db dB): $blocked") }
         info.text = "Kanavalla: ${(room?.remoteParticipants?.size ?: 0) + 1}\n" +
             (if (headset) "Kuuloke: tangentti ohjaa lähetystä" else "Ei kuuloketta: käytä PTT-nappia") +
             "\nMikki $db dB"
@@ -291,8 +341,22 @@ class MainActivity : Activity() {
             return
         }
         talking = on
-        if (on) { txStarted = SystemClock.elapsedRealtime(); quietSince = 0 }
-        scope.launch { r.localParticipant.setMicrophoneEnabled(talking) }
+        if (on) {
+            txStarted = SystemClock.elapsedRealtime(); quietSince = 0; lo = 999; hi = 0
+            add("AUKI $lastDb dB" + if (byButton) " (näytön nappi)" else "")
+        } else {
+            add("KIINNI ${SystemClock.elapsedRealtime() - txStarted} ms, ${minOf(lo, hi)}–$hi dB")
+        }
+        scope.launch {
+            try {
+                val ok = r.localParticipant.setMicrophoneEnabled(on)
+                if (!ok) add("Mikin tilan vaihto ($on) epäonnistui")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                add("Mikin tilan vaihto ($on): ${e.message}")
+            }
+        }
         show()
     }
 
