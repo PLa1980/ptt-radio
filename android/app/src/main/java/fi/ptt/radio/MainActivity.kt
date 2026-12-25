@@ -19,6 +19,8 @@ import io.livekit.android.AudioOptions
 import io.livekit.android.AudioType
 import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
+import io.livekit.android.audio.AudioProcessorInterface
+import io.livekit.android.audio.AudioProcessorOptions
 import io.livekit.android.RoomOptions
 import io.livekit.android.e2ee.BaseKeyProvider
 import io.livekit.android.e2ee.E2EEOptions
@@ -58,7 +60,21 @@ class MainActivity : Activity() {
     private var hi = 0
     private var lastBlocked = ""
 
-    private var talking = false
+    @Volatile private var talking = false
+    @Volatile private var gateRuns = false
+
+    // Lähtevä ääni nollataan aina, kun ei lähetetä. Mikki voi näin pysyä käynnissä
+    // tason mittausta varten ilman, että mitään kuuluvaa lähtee puhelimesta.
+    private val gate = object : AudioProcessorInterface {
+        override fun isEnabled() = true
+        override fun getName() = "ptt-portti"
+        override fun initializeAudioProcessing(sampleRateHz: Int, numChannels: Int) {}
+        override fun resetAudioProcessing(newRate: Int) {}
+        override fun processAudio(numBands: Int, numFrames: Int, buffer: ByteBuffer) {
+            gateRuns = true
+            if (!talking) for (i in 0 until buffer.capacity()) buffer.put(i, 0)
+        }
+    }
     private var byButton = false
     private var locked = false      // 60 s aikaraja: odota hiljaisuutta ennen uutta lähetystä
     private var quietSince = 0L
@@ -111,7 +127,11 @@ class MainActivity : Activity() {
         while (true) {
             delay(1000)
             val age = SystemClock.elapsedRealtime() - lastData
-            if (age > 1000) add("EI MIKKIDATAA ${age / 1000} s")
+            if (age > 1000) {
+                add("EI MIKKIDATAA ${age / 1000} s, käynnistetään uudelleen")
+                keepCapturing()
+                micTrack?.prewarm()
+            }
             else if (++ticks % 3 == 0) add("mikki $lastDb dB, lähetys=$talking, toinen=${busy()?.identity?.value ?: "-"}")
         }
     }
@@ -217,6 +237,7 @@ class MainActivity : Activity() {
                 audioOptions = AudioOptions(
                     // Media-tila: ei puhelutilaa, joten kuuloke pysyy äänireittinä.
                     audioOutputType = AudioType.MediaAudioType(),
+                    audioProcessorOptions = AudioProcessorOptions(capturePostProcessor = gate),
                     javaAudioDeviceModuleCustomizer = { b ->
                         b.setAudioSource(MediaRecorder.AudioSource.MIC)
                         b.setUseHardwareAcousticEchoCanceler(false)
@@ -254,9 +275,12 @@ class MainActivity : Activity() {
                 val track = r.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
                     ?: error("mikrofonia ei voitu avata")
                 micTrack = track
+                delay(300)
+                keepCapturing()
+                add(if (gateRuns) "Äänen portti toimii" else "VAROITUS: äänen portti ei käynnisty")
                 track.addSink(sink)
                 lastData = SystemClock.elapsedRealtime()
-                add("Liitytty, versio 0.3")
+                add("Liitytty, versio 0.4")
                 launch { watch() }
                 form.visibility = LinearLayout.GONE
                 radio.visibility = LinearLayout.VISIBLE
@@ -331,6 +355,12 @@ class MainActivity : Activity() {
         }
     }
 
+    // Mykistys pysäyttäisi äänityksen: pidetään raita päällä, mutta vain jos portti on käytössä.
+    // Palvelin näkee raidan silti mykistettynä.
+    private fun keepCapturing() {
+        if (gateRuns) micTrack?.enabled = true
+    }
+
     private fun busy() = room?.remoteParticipants?.values?.firstOrNull { it.isMicrophoneEnabled }
 
     private fun setTalking(on: Boolean) {
@@ -351,6 +381,7 @@ class MainActivity : Activity() {
             try {
                 val ok = r.localParticipant.setMicrophoneEnabled(on)
                 if (!ok) add("Mikin tilan vaihto ($on) epäonnistui")
+                keepCapturing()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
