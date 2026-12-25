@@ -60,11 +60,15 @@ async function join(e) {
   e.preventDefault();
   $('error').textContent = '';
   $('connect').disabled = true;
+  let step = 'Aloitus';
   try {
     const url = $('url').value.trim(), token = $('token').value.trim(), pass = $('pass').value;
     if (pass.length < 12) throw new Error('Salauslauseessa pitää olla vähintään 12 merkkiä.');
     ctx = new AudioContext();
     await ctx.resume();
+    step = 'Mikrofoni';
+    mic = await createLocalAudioTrack({ echoCancellation: false, noiseSuppression: false, autoGainControl: false });
+    step = 'Yhdistäminen';
     const keyProvider = new ExternalE2EEKeyProvider();
     await keyProvider.setKey(pass);
     room = new Room({ e2ee: { keyProvider, worker: new Worker('e2ee.worker.js') } });
@@ -79,13 +83,15 @@ async function join(e) {
       .on(RoomEvent.EncryptionError, () => { $('error').textContent = 'Salausvirhe: tarkista, että salauslause on kaikilla sama.'; })
       .on(RoomEvent.Reconnecting, () => { $('status').textContent = 'YHDISTETÄÄN…'; })
       .on(RoomEvent.Reconnected, show)
+      .on(RoomEvent.AudioPlaybackStatusChanged, () => { $('sound').hidden = !room || room.canPlaybackAudio; })
       .on(RoomEvent.Disconnected, leave);
     await room.connect(url, token);
-    mic = await createLocalAudioTrack({ echoCancellation: false, noiseSuppression: false, autoGainControl: false });
     meterTrack = mic.mediaStreamTrack.clone();
     await mic.mute(); // mykistys ennen julkaisua: mitään ei lähde ilman PTT:tä
     await room.localParticipant.publishTrack(mic, { source: Track.Source.Microphone });
-    await room.startAudio();
+    // Äänen toiston esto ei saa kaataa liittymistä: näytetään nappi.
+    try { await room.startAudio(); } catch {}
+    $('sound').hidden = room.canPlaybackAudio;
     startMeter();
     $('join').hidden = true;
     $('radio').hidden = false;
@@ -93,7 +99,9 @@ async function join(e) {
     show();
   } catch (err) {
     leave();
-    $('error').textContent = err.message;
+    $('error').textContent = err.name === 'NotAllowedError'
+      ? step + ': selain esti käytön. Salli mikrofoni sivulle selaimen asetuksista ja yritä uudelleen.'
+      : step + ': ' + err.message;
   }
 }
 
@@ -111,6 +119,7 @@ function leave() {
 
 $('join').addEventListener('submit', join);
 $('leave').addEventListener('click', leave);
+$('sound').addEventListener('click', async () => { await room?.startAudio(); ctx?.resume(); });
 const ptt = $('ptt');
 ptt.addEventListener('pointerdown', (e) => { ptt.setPointerCapture(e.pointerId); setTalking(true); });
 for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) ptt.addEventListener(ev, () => { locked = false; setTalking(false); });
