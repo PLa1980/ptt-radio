@@ -3,6 +3,7 @@ import { Room, RoomEvent, Track, ExternalE2EEKeyProvider, createLocalAudioTrack 
 const $ = (id) => document.getElementById(id);
 const OPEN_DB = 42, HANG_MS = 300, MAX_TX_MS = 60000;
 let room, mic, meterTrack, ctx, timer, wakeLock;
+let byButton = false;
 let talking = false, quietSince = 0, txStarted = 0, locked = false;
 
 const busyBy = () => [...room.remoteParticipants.values()].find((p) => p.isMicrophoneEnabled);
@@ -51,7 +52,7 @@ function startMeter() {
     if (db >= open) { quietSince = 0; if (!talking && !locked && !busyBy()) setTalking(true); }
     else if (db < open - 12) {
       quietSince ||= now;
-      if (now - quietSince >= HANG_MS) { locked = false; if (talking) setTalking(false); }
+      if (now - quietSince >= HANG_MS) { locked = false; if (talking && !byButton) setTalking(false); }
     }
   }, 50);
 }
@@ -132,8 +133,8 @@ $('join').addEventListener('submit', join);
 $('leave').addEventListener('click', leave);
 $('sound').addEventListener('click', async () => { await room?.startAudio(); ctx?.resume(); });
 const ptt = $('ptt');
-ptt.addEventListener('pointerdown', (e) => { ptt.setPointerCapture(e.pointerId); setTalking(true); });
-for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) ptt.addEventListener(ev, () => { locked = false; setTalking(false); });
+ptt.addEventListener('pointerdown', (e) => { ptt.setPointerCapture(e.pointerId); byButton = true; setTalking(true); });
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) ptt.addEventListener(ev, () => { byButton = false; locked = false; setTalking(false); });
 ptt.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('visibilitychange', () => { if (document.hidden) setTalking(false); });
 
