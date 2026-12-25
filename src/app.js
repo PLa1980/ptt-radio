@@ -38,6 +38,38 @@ async function setTalking(on) {
 }
 
 // Mikin taso samalla asteikolla kuin Android-testiapissa.
+const MIC_OPTS = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+const HEADSET = /wired|headset(?! earpiece)|kuuloke|usb/i;
+
+// Android-selain valitsee usein puhelimen oman mikin: vaihdetaan kuulokemikkiin, jos sellainen näkyy.
+async function openMic(wanted) {
+  let track = await createLocalAudioTrack(wanted ? { ...MIC_OPTS, deviceId: { exact: wanted } } : MIC_OPTS);
+  const inputs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+  const current = track.mediaStreamTrack.getSettings().deviceId;
+  const headset = !wanted && inputs.find((d) => HEADSET.test(d.label) && !/bluetooth/i.test(d.label));
+  if (headset && headset.deviceId !== current) {
+    track.stop();
+    track = await createLocalAudioTrack({ ...MIC_OPTS, deviceId: { exact: headset.deviceId } });
+  }
+  const used = track.mediaStreamTrack.getSettings().deviceId;
+  $('mic').replaceChildren(...inputs.map((d, i) => new Option(d.label || 'Mikrofoni ' + (i + 1), d.deviceId, false, d.deviceId === used)));
+  return track;
+}
+
+async function changeMic() {
+  if (!room || !mic) return;
+  await setTalking(false);
+  clearInterval(timer);
+  meterTrack.stop();
+  await room.localParticipant.unpublishTrack(mic, true);
+  try { mic = await openMic($('mic').value); }
+  catch (err) { $('error').textContent = 'Mikrofoni: ' + err.message; mic = await openMic(); }
+  meterTrack = mic.mediaStreamTrack.clone();
+  await mic.mute();
+  await room.localParticipant.publishTrack(mic, { source: Track.Source.Microphone });
+  startMeter();
+}
+
 function startMeter() {
   const an = ctx.createAnalyser();
   an.fftSize = 2048;
@@ -83,7 +115,7 @@ async function join(e) {
     ctx = new AudioContext();
     await ctx.resume();
     step = 'Mikrofoni';
-    mic = await createLocalAudioTrack({ echoCancellation: false, noiseSuppression: false, autoGainControl: false });
+    mic = await openMic();
     step = 'Yhdistäminen';
     const keyProvider = new ExternalE2EEKeyProvider();
     await keyProvider.setKey(pass);
@@ -135,6 +167,7 @@ function leave() {
 
 $('join').addEventListener('submit', join);
 $('leave').addEventListener('click', leave);
+$('mic').addEventListener('change', changeMic);
 $('sound').addEventListener('click', async () => { await room?.startAudio(); ctx?.resume(); });
 const ptt = $('ptt');
 ptt.addEventListener('pointerdown', (e) => { ptt.setPointerCapture(e.pointerId); byButton = true; setTalking(true); });

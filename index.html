@@ -6,7 +6,8 @@
 <title>PTT-radio</title>
 <style>
   body{margin:0;padding:16px;font:16px system-ui,sans-serif;background:#111;color:#eee;text-align:center}
-  input,button{font:inherit;box-sizing:border-box;padding:12px;border-radius:8px;border:1px solid #555;background:#222;color:#eee}
+  select{display:block;width:100%;margin-top:4px}
+  input,button,select{font:inherit;box-sizing:border-box;padding:12px;border-radius:8px;border:1px solid #555;background:#222;color:#eee}
   label{display:block;text-align:left;margin:12px 0}
   label input:not([type=checkbox]):not([type=number]){width:100%;margin-top:4px}
   #threshold,#close{width:5em}
@@ -31,6 +32,7 @@
   <div id="members"></div>
   <button id="sound" type="button" hidden>🔊 Salli ääni</button>
   <button id="ptt" type="button">PTT</button>
+  <label>Mikrofoni<select id="mic"></select></label>
   <label><input type="checkbox" id="external"> V50 / ulkoinen PTT (mikin taso)</label>
   <label>Aloituskynnys <input type="number" id="threshold" value="42" inputmode="numeric"> dB · <span id="level"></span></label>
   <label>Lopetusraja <input type="number" id="close" value="20" inputmode="numeric"> dB</label>
