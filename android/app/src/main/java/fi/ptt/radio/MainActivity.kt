@@ -276,7 +276,8 @@ class MainActivity : Activity() {
                 val track = r.localParticipant.getTrackPublication(Track.Source.MICROPHONE)?.track as? LocalAudioTrack
                     ?: error("mikrofonia ei voitu avata")
                 micTrack = track
-                delay(300)
+                var waited = 0
+                while (!gateRuns && waited++ < 30) delay(100)
                 keepCapturing()
                 add(if (gateRuns) "Äänen portti toimii" else "VAROITUS: äänen portti ei käynnisty")
                 track.addSink(sink)
