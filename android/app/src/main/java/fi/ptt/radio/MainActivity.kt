@@ -70,8 +70,24 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         audio = getSystemService(AUDIO_SERVICE) as AudioManager
         buildUi()
+        showLastCrash()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+    }
+
+    // Kaatumisen syy talteen, jotta sen voi lukea seuraavalla käynnistyksellä.
+    private fun showLastCrash() {
+        val file = java.io.File(filesDir, "crash.txt")
+        if (file.exists()) {
+            message.setTextIsSelectable(true)
+            message.text = "Edellinen kaatuminen:\n" + file.readText().take(1500)
+            file.delete()
+        }
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+            runCatching { file.writeText(e.stackTraceToString()) }
+            previous?.uncaughtException(thread, e)
+        }
     }
 
     private fun buildUi() {
@@ -153,11 +169,9 @@ class MainActivity : Activity() {
     private fun join(url: String, token: String, pass: String) {
         connect.isEnabled = false
         message.text = ""
-        val keys = BaseKeyProvider().apply { setSharedKey(pass) }
         val r = LiveKit.create(
             applicationContext,
             options = RoomOptions(
-                e2eeOptions = E2EEOptions(keyProvider = keys),
                 audioTrackCaptureDefaults = LocalAudioTrackOptions(
                     noiseSuppression = false, echoCancellation = false, autoGainControl = false,
                     highPassFilter = false, typingNoiseDetection = false,
@@ -175,6 +189,9 @@ class MainActivity : Activity() {
                 ),
             ),
         )
+        // Vasta nyt: LiveKit.create lataa natiivikirjaston, jota avainten käsittely tarvitsee.
+        val keys = BaseKeyProvider().apply { setSharedKey(pass) }
+        r.e2eeOptions = E2EEOptions(keyProvider = keys)
         room = r
         tone = ToneGenerator(AudioManager.STREAM_MUSIC, 60)
         roomJob = scope.launch {
