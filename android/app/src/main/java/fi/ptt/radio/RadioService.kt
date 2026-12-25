@@ -3,7 +3,6 @@ package fi.ptt.radio
 import android.app.*
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -11,7 +10,6 @@ import android.os.PowerManager
 /** Pitää prosessin, mikin ja verkon käynnissä näytön ollessa lukittuna. */
 class RadioService : Service() {
     private var wake: PowerManager.WakeLock? = null
-    private var wifi: WifiManager.WifiLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -33,16 +31,12 @@ class RadioService : Service() {
         if (wake == null) {
             wake = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ptt:radio").apply { acquire(12 * 60 * 60 * 1000L) }
-            @Suppress("DEPRECATION")
-            wifi = applicationContext.getSystemService(WifiManager::class.java)
-                .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "ptt:radio").apply { acquire() }
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         wake?.takeIf { it.isHeld }?.release()
-        wifi?.takeIf { it.isHeld }?.release()
         super.onDestroy()
     }
 }

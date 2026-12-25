@@ -50,6 +50,12 @@ class MainActivity : Activity() {
     private var micTrack: LocalAudioTrack? = null
     private lateinit var audio: AudioManager
     private var tone: ToneGenerator? = null
+    private var wanted = false          // käyttäjä haluaa olla kanavalla: yhdistä uudelleen katkon jälkeen
+    private var visible = false
+    private var lastInfo = 0L
+    private var failures = 0
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val retry = Runnable { if (wanted && room == null) connectRoom() }
 
     private val log = StringBuilder()
     private lateinit var logView: TextView
@@ -121,18 +127,15 @@ class MainActivity : Activity() {
         logView.text = log
     }
 
-    // Kerran sekunnissa: huomataan, jos mikin data lakkaa tulemasta.
+    // Jos mikin data lakkaa tulemasta, käynnistetään äänitys uudelleen.
     private suspend fun watch() {
-        var ticks = 0
         while (true) {
-            delay(1000)
-            val age = SystemClock.elapsedRealtime() - lastData
-            if (age > 1000) {
-                add("EI MIKKIDATAA ${age / 1000} s, käynnistetään uudelleen")
+            delay(5000)
+            if (SystemClock.elapsedRealtime() - lastData > 3000) {
+                add("EI MIKKIDATAA, käynnistetään uudelleen")
                 keepCapturing()
                 micTrack?.prewarm()
             }
-            else if (++ticks % 3 == 0) add("mikki $lastDb dB, lähetys=$talking, toinen=${busy()?.identity?.value ?: "-"}")
         }
     }
 
@@ -152,7 +155,7 @@ class MainActivity : Activity() {
         }
         val url = field("Palvelimen osoite (wss://…)", prefs.getString("url", "")!!)
         val token = field("Token", prefs.getString("token", "")!!)
-        val pass = field("Salauslause (vähintään 12 merkkiä)", "", true)
+        val pass = field("Salauslause (vähintään 12 merkkiä)", prefs.getString("pass", "")!!, true)
         connect = Button(this).apply {
             text = "Liity kanavalle"
             setOnClickListener {
@@ -165,8 +168,8 @@ class MainActivity : Activity() {
                     !u.startsWith("wss://") -> message.text = "Osoitteen pitää alkaa wss://"
                     k.length < 12 -> message.text = "Salauslauseessa pitää olla vähintään 12 merkkiä."
                     else -> {
-                        prefs.edit().putString("url", u).putString("token", t).apply()
-                        join(u, t, k)
+                        prefs.edit().putString("url", u).putString("token", t).putString("pass", k).apply()
+                        join()
                     }
                 }
             }
@@ -196,23 +199,22 @@ class MainActivity : Activity() {
                 true
             }
         }
-        val leaveButton = Button(this).apply { text = "Poistu"; setOnClickListener { leave() } }
         logView = TextView(this).apply { textSize = 11f; typeface = android.graphics.Typeface.MONOSPACE }
-        val copy = Button(this).apply {
-            text = "Kopioi loki"
-            setOnClickListener {
-                (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
-                    .setPrimaryClip(android.content.ClipData.newPlainText("PTT-loki", log.toString()))
-            }
+        val scroll = ScrollView(this).apply { addView(logView); visibility = ScrollView.GONE }
+        status.setOnLongClickListener {
+            scroll.visibility = if (scroll.visibility == ScrollView.GONE) ScrollView.VISIBLE else ScrollView.GONE
+            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                .setPrimaryClip(android.content.ClipData.newPlainText("PTT-loki", log.toString()))
+            true
         }
+        val leaveButton = Button(this).apply { text = "Poistu"; setOnClickListener { leave() } }
         radio = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = LinearLayout.GONE
             addView(status)
             addView(info)
             addView(ptt, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(copy)
-            addView(ScrollView(this@MainActivity).apply { addView(logView) }, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(leaveButton)
         }
         message = TextView(this).apply { setTextColor(Color.rgb(255, 138, 128)); gravity = Gravity.CENTER }
@@ -220,11 +222,30 @@ class MainActivity : Activity() {
         root.addView(radio, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(message)
         setContentView(root)
+        if (listOf("url", "token", "pass").all { !prefs.getString(it, "").isNullOrEmpty() } &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+            root.post { join() }
     }
 
-    private fun join(url: String, token: String, pass: String) {
+    private fun join() {
+        wanted = true
+        failures = 0
         connect.isEnabled = false
         message.text = ""
+        form.visibility = LinearLayout.GONE
+        radio.visibility = LinearLayout.VISIBLE
+        startForegroundService(android.content.Intent(this, RadioService::class.java))
+        connectRoom()
+    }
+
+    private fun connectRoom() {
+        val prefs = getPreferences(MODE_PRIVATE)
+        val url = prefs.getString("url", "")!!
+        val token = prefs.getString("token", "")!!
+        val pass = prefs.getString("pass", "")!!
+        gateRuns = false
+        status.text = "YHDISTETÄÄN…"
+        status.setBackgroundColor(Color.rgb(55, 71, 79))
         val r = LiveKit.create(
             applicationContext,
             options = RoomOptions(
@@ -251,7 +272,6 @@ class MainActivity : Activity() {
         r.e2eeOptions = E2EEOptions(keyProvider = keys)
         room = r
         tone = ToneGenerator(AudioManager.STREAM_MUSIC, 60)
-        startForegroundService(android.content.Intent(this, RadioService::class.java))
         roomJob = scope.launch {
             launch {
                 r.events.collect { event ->
@@ -260,7 +280,7 @@ class MainActivity : Activity() {
                             if (event.participant is RemoteParticipant) tone?.startTone(ToneGenerator.TONE_PROP_BEEP)
                             show()
                         }
-                        is RoomEvent.Disconnected -> { leave(); message.text = "Yhteys katkesi." }
+                        is RoomEvent.Disconnected -> lost("Yhteys katkesi")
                         is RoomEvent.TrackE2EEStateEvent ->
                             if (event.state.name.contains("FAILED") || event.state.name.contains("MISSING"))
                                 message.text = "Salausvirhe: tarkista, että salauslause on kaikilla sama."
@@ -282,16 +302,16 @@ class MainActivity : Activity() {
                 add(if (gateRuns) "Äänen portti toimii" else "VAROITUS: äänen portti ei käynnisty")
                 track.addSink(sink)
                 lastData = SystemClock.elapsedRealtime()
-                add("Liitytty, versio 0.5")
+                add("Liitytty, versio 0.6")
                 launch { watch() }
-                form.visibility = LinearLayout.GONE
-                radio.visibility = LinearLayout.VISIBLE
+                failures = 0
+                message.text = ""
+                tone?.startTone(ToneGenerator.TONE_PROP_ACK)
                 show()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                leave()
-                message.text = "Yhdistäminen: ${e.message}"
+                lost("Yhdistäminen: ${e.message}")
             }
         }
     }
@@ -334,9 +354,11 @@ class MainActivity : Activity() {
             else -> ""
         }
         if (blocked != lastBlocked) { lastBlocked = blocked; if (blocked != "") add("ESTETTY ($db dB): $blocked") }
-        info.text = "Kanavalla: ${(room?.remoteParticipants?.size ?: 0) + 1}\n" +
-            (if (headset) "Kuuloke: tangentti ohjaa lähetystä" else "Ei kuuloketta: käytä PTT-nappia") +
-            "\nMikki $db dB"
+        if (visible && now - lastInfo >= 500) {
+            lastInfo = now
+            info.text = "Kanavalla: ${(room?.remoteParticipants?.size ?: 0) + 1}" +
+                (if (headset) "" else "\nEi kuuloketta")
+        }
         if (talking) {
             if (now - txStarted > MAX_TX_MS) { locked = true; setTalking(false); tone?.startTone(ToneGenerator.TONE_PROP_NACK) }
         }
@@ -406,10 +428,28 @@ class MainActivity : Activity() {
         status.setBackgroundColor(color)
     }
 
-    private fun leave() {
+    // Katko: puretaan yhteys, palvelu jää päälle ja yritetään uudelleen harvenevin välein.
+    private fun lost(reason: String) {
+        if (room == null) return
+        add(reason)
+        val first = failures == 0
+        closeRoom()
+        // Äänimerkki vain katkon alussa, ei jokaisella uudella yrityksellä.
+        if (first) ToneGenerator(AudioManager.STREAM_MUSIC, 60).let { t ->
+            t.startTone(ToneGenerator.TONE_SUP_ERROR, 800)
+            handler.postDelayed({ t.release() }, 1000)
+        }
+        status.text = "EI YHTEYTTÄ"
+        status.setBackgroundColor(Color.rgb(230, 81, 0))
+        message.text = reason
+        failures++
+        handler.removeCallbacks(retry)
+        handler.postDelayed(retry, minOf(30_000L, 3_000L * failures))
+    }
+
+    private fun closeRoom() {
         val r = room ?: return
         room = null
-        stopService(android.content.Intent(this, RadioService::class.java))
         micTrack?.removeSink(sink)
         micTrack = null
         talking = false
@@ -420,9 +460,34 @@ class MainActivity : Activity() {
         r.release()
         tone?.release()
         tone = null
+    }
+
+    private fun leave() {
+        wanted = false
+        handler.removeCallbacks(retry)
+        closeRoom()
+        stopService(android.content.Intent(this, RadioService::class.java))
+        message.text = ""
         form.visibility = LinearLayout.VISIBLE
         radio.visibility = LinearLayout.GONE
         connect.isEnabled = true
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        show()
+    }
+
+    override fun onStop() {
+        visible = false
+        super.onStop()
+    }
+
+    // Takaisin-ele ei saa katkaista radiota.
+    @Deprecated("")
+    override fun onBackPressed() {
+        if (wanted) moveTaskToBack(true) else super.onBackPressed()
     }
 
     override fun onDestroy() {
