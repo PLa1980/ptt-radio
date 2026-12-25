@@ -1,9 +1,10 @@
 import { Room, RoomEvent, Track, ExternalE2EEKeyProvider, createLocalAudioTrack } from 'livekit-client';
 
 const $ = (id) => document.getElementById(id);
-const OPEN_DB = 42, HANG_MS = 300, MAX_TX_MS = 60000;
+const OPEN_DB = 42, HANG_MS = 800, MAX_TX_MS = 60000;
 let room, mic, meterTrack, ctx, timer, wakeLock;
 let byButton = false;
+let lo = 0, hi = 0;
 let talking = false, quietSince = 0, txStarted = 0, locked = false;
 
 const busyBy = () => [...room.remoteParticipants.values()].find((p) => p.isMicrophoneEnabled);
@@ -29,6 +30,8 @@ async function setTalking(on) {
   if (!mic || on === talking) return;
   if (on && (busyBy() || room.state !== 'connected')) { beep(220); return; }
   talking = on;
+  if (on) { lo = 999; hi = 0; }
+  else $('last').textContent = 'Viime lähetys ' + ((Date.now() - txStarted) / 1000).toFixed(1) + ' s, mikki ' + Math.min(lo, hi) + '–' + hi + ' dB';
   txStarted = Date.now();
   show();
   await (talking ? mic.unmute() : mic.mute());
@@ -47,10 +50,11 @@ function startMeter() {
     $('level').textContent = 'Mikki ' + db + ' dB';
     const now = Date.now();
     if (talking && now - txStarted > MAX_TX_MS) { locked = true; setTalking(false); beep(220); }
+    if (talking) { lo = Math.min(lo, db); hi = Math.max(hi, db); }
     if (!$('external').checked) return;
     const open = Number($('threshold').value) || OPEN_DB;
     if (db >= open) { quietSince = 0; if (!talking && !locked && !busyBy()) setTalking(true); }
-    else if (db < open - 12) {
+    else if (db < (Number($('close').value) || 0)) {
       quietSince ||= now;
       if (now - quietSince >= HANG_MS) { locked = false; if (talking && !byButton) setTalking(false); }
     }

@@ -8,8 +8,8 @@
   body{margin:0;padding:16px;font:16px system-ui,sans-serif;background:#111;color:#eee;text-align:center}
   input,button{font:inherit;box-sizing:border-box;padding:12px;border-radius:8px;border:1px solid #555;background:#222;color:#eee}
   label{display:block;text-align:left;margin:12px 0}
-  label input:not([type=checkbox]){width:100%;margin-top:4px}
-  #threshold{width:5em}
+  label input:not([type=checkbox]):not([type=number]){width:100%;margin-top:4px}
+  #threshold,#close{width:5em}
   #status{font-size:2em;padding:24px;border-radius:12px;background:#37474f;margin-bottom:16px}
   #status.tx{background:#c62828} #status.rx{background:#2e7d32}
   #ptt{width:min(80vw,320px);height:min(80vw,320px);border-radius:50%;font-size:2.5em;background:#444;margin:16px auto;display:block;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
@@ -32,7 +32,9 @@
   <button id="sound" type="button" hidden>🔊 Salli ääni</button>
   <button id="ptt" type="button">PTT</button>
   <label><input type="checkbox" id="external"> V50 / ulkoinen PTT (mikin taso)</label>
-  <label>Kynnys <input type="number" id="threshold" value="42" inputmode="numeric"> dB · <span id="level"></span></label>
+  <label>Aloituskynnys <input type="number" id="threshold" value="42" inputmode="numeric"> dB · <span id="level"></span></label>
+  <label>Lopetusraja <input type="number" id="close" value="20" inputmode="numeric"> dB</label>
+  <div id="last"></div>
   <button id="leave" type="button">Poistu</button>
 </div>
 <div id="error" role="alert"></div>
