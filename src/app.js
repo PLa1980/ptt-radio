@@ -1,0 +1,123 @@
+import { Room, RoomEvent, Track, ExternalE2EEKeyProvider, createLocalAudioTrack } from 'livekit-client';
+
+const $ = (id) => document.getElementById(id);
+const OPEN_DB = 42, HANG_MS = 300, MAX_TX_MS = 60000;
+let room, mic, meterTrack, ctx, timer, wakeLock;
+let talking = false, quietSince = 0, txStarted = 0, locked = false;
+
+const busyBy = () => [...room.remoteParticipants.values()].find((p) => p.isMicrophoneEnabled);
+
+function show() {
+  if (!room) return;
+  const other = busyBy();
+  const s = $('status');
+  if (talking) { s.textContent = 'LÄHETYS'; s.className = 'tx'; }
+  else if (other) { s.textContent = 'PUHUU: ' + (other.name || other.identity); s.className = 'rx'; }
+  else { s.textContent = 'VAPAA'; s.className = ''; }
+  $('members').textContent = 'Kanavalla: ' + (room.remoteParticipants.size + 1);
+}
+
+function beep(freq) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.frequency.value = freq; g.gain.value = 0.15;
+  o.connect(g).connect(ctx.destination);
+  o.start(); o.stop(ctx.currentTime + 0.08);
+}
+
+async function setTalking(on) {
+  if (!mic || on === talking) return;
+  if (on && (busyBy() || room.state !== 'connected')) { beep(220); return; }
+  talking = on;
+  txStarted = Date.now();
+  show();
+  await (talking ? mic.unmute() : mic.mute());
+}
+
+// Mikin taso samalla asteikolla kuin Android-testiapissa.
+function startMeter() {
+  const an = ctx.createAnalyser();
+  an.fftSize = 2048;
+  ctx.createMediaStreamSource(new MediaStream([meterTrack])).connect(an);
+  const buf = new Float32Array(an.fftSize);
+  timer = setInterval(() => {
+    an.getFloatTimeDomainData(buf);
+    const rms = Math.sqrt(buf.reduce((a, v) => a + v * v, 0) / buf.length);
+    const db = Math.max(0, Math.round(20 * Math.log10(rms * 32768 + 1)));
+    $('level').textContent = 'Mikki ' + db + ' dB';
+    const now = Date.now();
+    if (talking && now - txStarted > MAX_TX_MS) { locked = true; setTalking(false); beep(220); }
+    if (!$('external').checked) return;
+    const open = Number($('threshold').value) || OPEN_DB;
+    if (db >= open) { quietSince = 0; if (!talking && !locked && !busyBy()) setTalking(true); }
+    else if (db < open - 12) {
+      quietSince ||= now;
+      if (now - quietSince >= HANG_MS) { locked = false; if (talking) setTalking(false); }
+    }
+  }, 50);
+}
+
+async function join(e) {
+  e.preventDefault();
+  $('error').textContent = '';
+  $('connect').disabled = true;
+  try {
+    const url = $('url').value.trim(), token = $('token').value.trim(), pass = $('pass').value;
+    if (pass.length < 12) throw new Error('Salauslauseessa pitää olla vähintään 12 merkkiä.');
+    ctx = new AudioContext();
+    await ctx.resume();
+    const keyProvider = new ExternalE2EEKeyProvider();
+    await keyProvider.setKey(pass);
+    room = new Room({ e2ee: { keyProvider, worker: new Worker('e2ee.worker.js') } });
+    await room.setE2EEEnabled(true);
+    room
+      .on(RoomEvent.TrackSubscribed, (t) => { if (t.kind === Track.Kind.Audio) document.body.append(t.attach()); show(); })
+      .on(RoomEvent.TrackUnsubscribed, (t) => { t.detach().forEach((el) => el.remove()); show(); })
+      .on(RoomEvent.TrackMuted, show)
+      .on(RoomEvent.TrackUnmuted, (pub, p) => { if (!p.isLocal) beep(880); show(); })
+      .on(RoomEvent.ParticipantConnected, show)
+      .on(RoomEvent.ParticipantDisconnected, show)
+      .on(RoomEvent.EncryptionError, () => { $('error').textContent = 'Salausvirhe: tarkista, että salauslause on kaikilla sama.'; })
+      .on(RoomEvent.Reconnecting, () => { $('status').textContent = 'YHDISTETÄÄN…'; })
+      .on(RoomEvent.Reconnected, show)
+      .on(RoomEvent.Disconnected, leave);
+    await room.connect(url, token);
+    mic = await createLocalAudioTrack({ echoCancellation: false, noiseSuppression: false, autoGainControl: false });
+    meterTrack = mic.mediaStreamTrack.clone();
+    await mic.mute(); // mykistys ennen julkaisua: mitään ei lähde ilman PTT:tä
+    await room.localParticipant.publishTrack(mic, { source: Track.Source.Microphone });
+    await room.startAudio();
+    startMeter();
+    $('join').hidden = true;
+    $('radio').hidden = false;
+    try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+    show();
+  } catch (err) {
+    leave();
+    $('error').textContent = err.message;
+  }
+}
+
+function leave() {
+  clearInterval(timer);
+  talking = false; locked = false;
+  const r = room, m = mic;
+  room = mic = null;
+  m?.stop(); meterTrack?.stop(); r?.disconnect(); ctx?.close(); wakeLock?.release();
+  ctx = meterTrack = wakeLock = null;
+  $('join').hidden = false;
+  $('radio').hidden = true;
+  $('connect').disabled = false;
+}
+
+$('join').addEventListener('submit', join);
+$('leave').addEventListener('click', leave);
+const ptt = $('ptt');
+ptt.addEventListener('pointerdown', (e) => { ptt.setPointerCapture(e.pointerId); setTalking(true); });
+for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) ptt.addEventListener(ev, () => { locked = false; setTalking(false); });
+ptt.addEventListener('contextmenu', (e) => e.preventDefault());
+document.addEventListener('visibilitychange', () => { if (document.hidden) setTalking(false); });
+
+// Osoite ja avain voi antaa linkin #-osassa, joka ei lähde sivupalvelimelle.
+const q = new URLSearchParams(location.hash.slice(1));
+for (const id of ['url', 'token']) if (q.get(id)) $(id).value = q.get(id);
+history.replaceState(null, '', location.pathname);
