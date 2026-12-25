@@ -56,13 +56,24 @@ function startMeter() {
   }, 50);
 }
 
+// JWT:ssä ei ole välejä eikä rivinvaihtoja; kopiointi voi lisätä niitä.
+function cleanToken(raw) {
+  const t = raw.replace(/[\s\u00ad\u200b\u2010\u2011]/g, '');
+  const parts = t.split('.');
+  let data;
+  try { data = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/'))); } catch {}
+  if (parts.length !== 3 || !data || parts[2].length !== 43) throw new Error('Token on vajaa tai muuttunut kopioinnissa. Kopioi se uudelleen kokonaan.');
+  if (data.exp * 1000 < Date.now()) throw new Error('Token on vanhentunut. Luo uusi.');
+  return t;
+}
+
 async function join(e) {
   e.preventDefault();
   $('error').textContent = '';
   $('connect').disabled = true;
   let step = 'Aloitus';
   try {
-    const url = $('url').value.trim(), token = $('token').value.trim(), pass = $('pass').value;
+    const url = $('url').value.trim(), token = cleanToken($('token').value), pass = $('pass').value;
     if (pass.length < 12) throw new Error('Salauslauseessa pitää olla vähintään 12 merkkiä.');
     ctx = new AudioContext();
     await ctx.resume();
