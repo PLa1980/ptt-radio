@@ -1,7 +1,7 @@
 import { Room, RoomEvent, Track, ExternalE2EEKeyProvider, createLocalAudioTrack } from 'livekit-client';
 
 const $ = (id) => document.getElementById(id);
-const OPEN_DB = 42, HANG_MS = 800, MAX_TX_MS = 60000;
+const OPEN_DB = 40, HANG_MS = 800, MAX_TX_MS = 60000;
 let room, mic, meterTrack, ctx, timer, wakeLock;
 let byButton = false;
 let lo = 0, hi = 0;
