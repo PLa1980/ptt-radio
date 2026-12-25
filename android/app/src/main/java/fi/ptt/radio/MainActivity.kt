@@ -302,7 +302,7 @@ class MainActivity : Activity() {
                 add(if (gateRuns) "Äänen portti toimii" else "VAROITUS: äänen portti ei käynnisty")
                 track.addSink(sink)
                 lastData = SystemClock.elapsedRealtime()
-                add("Liitytty, versio 0.6")
+                add("Liitytty, versio 0.7")
                 launch { watch() }
                 failures = 0
                 message.text = ""
@@ -360,7 +360,7 @@ class MainActivity : Activity() {
                 (if (headset) "" else "\nEi kuuloketta")
         }
         if (talking) {
-            if (now - txStarted > MAX_TX_MS) { locked = true; setTalking(false); tone?.startTone(ToneGenerator.TONE_PROP_NACK) }
+            if (now - txStarted > MAX_TX_MS) { locked = true; setTalking(false); handler.postDelayed({ tone?.startTone(ToneGenerator.TONE_PROP_NACK) }, 400) }
         }
         // Tasoon perustuva lähetys sallitaan vain kuulokemikillä, ei koskaan puhelimen mikillä.
         if (!headset) {
@@ -395,6 +395,8 @@ class MainActivity : Activity() {
             return
         }
         talking = on
+        // Yksi piip, kun lähetys alkaa, ja kaksi, kun se päättyy.
+        tone?.startTone(if (on) ToneGenerator.TONE_PROP_BEEP else ToneGenerator.TONE_PROP_BEEP2)
         if (on) {
             txStarted = SystemClock.elapsedRealtime(); quietSince = 0; lo = 999; hi = 0
             add("AUKI $lastDb dB" + if (byButton) " (näytön nappi)" else "")
