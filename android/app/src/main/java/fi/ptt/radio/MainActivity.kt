@@ -218,7 +218,16 @@ class MainActivity : Activity() {
             addView(leaveButton)
         }
         message = TextView(this).apply { setTextColor(Color.rgb(255, 138, 128)); gravity = Gravity.CENTER }
-        root.addView(form)
+        val small = resources.configuration.screenHeightDp < 500
+        val formScroll = ScrollView(this).apply { addView(form) }
+        root.addView(formScroll, LinearLayout.LayoutParams(-1, -2))
+        if (small) {
+            root.setPadding(p / 4, p / 4, p / 4, p / 4)
+            status.textSize = 22f
+            status.setPadding(0, p / 2, 0, p / 2)
+            info.textSize = 12f
+            info.setPadding(0, 0, 0, 0)
+        }
         root.addView(radio, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(message)
         setContentView(root)
@@ -302,7 +311,7 @@ class MainActivity : Activity() {
                 add(if (gateRuns) "Äänen portti toimii" else "VAROITUS: äänen portti ei käynnisty")
                 track.addSink(sink)
                 lastData = SystemClock.elapsedRealtime()
-                add("Liitytty, versio 0.7")
+                add("Liitytty, versio 0.8")
                 launch { watch() }
                 failures = 0
                 message.text = ""

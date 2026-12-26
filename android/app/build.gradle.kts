@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
     namespace = "fi.ptt.radio"
     compileSdk = 35
-    defaultConfig { applicationId = "fi.ptt.radio"; minSdk = 26; targetSdk = 34; versionCode = 7; versionName = "0.7"; ndk { abiFilters += "arm64-v8a" } }
+    defaultConfig { applicationId = "fi.ptt.radio"; minSdk = 26; targetSdk = 34; versionCode = 8; versionName = "0.8"; ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }
