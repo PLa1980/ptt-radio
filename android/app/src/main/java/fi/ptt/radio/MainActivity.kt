@@ -42,6 +42,7 @@ private const val OPEN_DB = 42
 private const val CLOSE_DB = 33
 private const val HANG_MS = 300L
 private const val MAX_TX_MS = 60_000L
+private const val ALONE_MS = 60 * 60_000L   // yksin näin kauan: poistutaan, ettei minuutteja kulu turhaan
 
 class MainActivity : Activity() {
     private val scope = MainScope()
@@ -54,6 +55,7 @@ class MainActivity : Activity() {
     private var visible = false
     private var lastInfo = 0L
     private var failures = 0
+    private var aloneSince = 0L
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val retry = Runnable { if (wanted && room == null) connectRoom() }
 
@@ -131,6 +133,12 @@ class MainActivity : Activity() {
     private suspend fun watch() {
         while (true) {
             delay(5000)
+            val now = SystemClock.elapsedRealtime()
+            if (room?.remoteParticipants?.isNotEmpty() == true) aloneSince = now
+            else if (now - aloneSince >= ALONE_MS) {
+                leaveAlone()
+                return
+            }
             if (SystemClock.elapsedRealtime() - lastData > 3000) {
                 add("EI MIKKIDATAA, käynnistetään uudelleen")
                 keepCapturing()
@@ -239,6 +247,7 @@ class MainActivity : Activity() {
     private fun join() {
         wanted = true
         failures = 0
+        aloneSince = SystemClock.elapsedRealtime()
         connect.isEnabled = false
         message.text = ""
         form.visibility = LinearLayout.GONE
@@ -311,7 +320,7 @@ class MainActivity : Activity() {
                 add(if (gateRuns) "Äänen portti toimii" else "VAROITUS: äänen portti ei käynnisty")
                 track.addSink(sink)
                 lastData = SystemClock.elapsedRealtime()
-                add("Liitytty, versio 0.8")
+                add("Liitytty, versio 0.9")
                 launch { watch() }
                 failures = 0
                 message.text = ""
@@ -482,6 +491,15 @@ class MainActivity : Activity() {
         form.visibility = LinearLayout.VISIBLE
         radio.visibility = LinearLayout.GONE
         connect.isEnabled = true
+    }
+
+    private fun leaveAlone() {
+        add("Yksin kanavalla 60 min: poistutaan")
+        val t = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
+        t.startTone(ToneGenerator.TONE_SUP_ERROR, 1500)
+        handler.postDelayed({ t.release() }, 2000)
+        leave()
+        message.text = "Poistuttu kanavalta: olit yksin 60 minuuttia. Liity uudelleen napista."
     }
 
     override fun onStart() {
